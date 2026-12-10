@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:localsend_app/model/cross_file.dart';
+import 'package:localsend_app/provider/file_transfer_provider.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
 import 'package:localsend_app/util/native/channel/android_channel.dart' as android_channel;
 import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/util/send_ignore.dart';
 import 'package:localsend_isolates/model/device.dart';
+import 'package:localsend_isolates/model/file_status.dart';
 import 'package:localsend_isolates/model/session_status.dart';
 import 'package:localsend_isolates/rust/api/metadata.dart';
 import 'package:localsend_isolates/util/content_uri_helper.dart';
@@ -27,6 +29,11 @@ enum DistributeSplitMode {
 enum DistributeDispatchMode {
   sequential,
   parallel,
+}
+
+enum DistributePoolViewMode {
+  card,
+  list,
 }
 
 enum DistributeDevicePhase {
@@ -119,14 +126,18 @@ class DistributeNotifier extends ChangeNotifier {
 
   DistributeSplitMode _splitMode = DistributeSplitMode.contiguous;
   DistributeDispatchMode _dispatchMode = DistributeDispatchMode.sequential;
+  DistributePoolViewMode _poolViewMode = DistributePoolViewMode.card;
   bool _sortByName = true;
+  bool _deleteAfterSend = false;
   bool _isDispatching = false;
   bool _cancelAllRequested = false;
 
   List<DistributeFileItem> get allFiles => List.unmodifiable(_allFiles);
   DistributeSplitMode get splitMode => _splitMode;
   DistributeDispatchMode get dispatchMode => _dispatchMode;
+  DistributePoolViewMode get poolViewMode => _poolViewMode;
   bool get sortByName => _sortByName;
+  bool get deleteAfterSend => _deleteAfterSend;
   bool get isDispatching => _isDispatching;
 
   Set<String> get assignedFileIds {
@@ -186,6 +197,22 @@ class DistributeNotifier extends ChangeNotifier {
       return;
     }
     _dispatchMode = mode;
+    notifyListeners();
+  }
+
+  void setPoolViewMode(DistributePoolViewMode mode) {
+    if (_poolViewMode == mode) {
+      return;
+    }
+    _poolViewMode = mode;
+    notifyListeners();
+  }
+
+  void setDeleteAfterSend(bool value) {
+    if (_deleteAfterSend == value) {
+      return;
+    }
+    _deleteAfterSend = value;
     notifyListeners();
   }
 
@@ -564,15 +591,44 @@ class DistributeNotifier extends ChangeNotifier {
       return;
     }
 
-    final filesToSend = getAssignedFiles(fp).map((item) => item.file).toList();
+    final assignedItems = getAssignedFiles(fp);
+    final filesToSend = assignedItems.map((item) => item.file).toList();
     if (filesToSend.isEmpty) {
       return;
+    }
+
+    final shouldDeleteAfterSend = _deleteAfterSend;
+    final itemIdsByPath = <String, List<String>>{};
+    for (final item in assignedItems) {
+      final path = item.file.path;
+      if (path != null && path.isNotEmpty) {
+        itemIdsByPath.putIfAbsent(path, () => []).add(item.id);
+      }
     }
 
     _activeSendingFingerprints.add(fp);
     _canceledFingerprints.remove(fp);
     _setDeviceState(fp, DistributeDevicePhase.sending, clearMessage: true);
 
+    final transferNotifier = ref.read(fileTransferProvider);
+    final succeededPaths = <String>{};
+
+    void onTransferChanged() {
+      final currentSession = ref.read(sendProvider).values.firstWhereOrNull((s) => s.target.fingerprint == fp);
+      if (currentSession == null) {
+        return;
+      }
+      for (final entry in currentSession.files.entries) {
+        if (transferNotifier.getStatus(sessionId: currentSession.sessionId, fileId: entry.key) == FileStatus.finished) {
+          final path = entry.value.path;
+          if (path != null && path.isNotEmpty) {
+            succeededPaths.add(path);
+          }
+        }
+      }
+    }
+
+    transferNotifier.addListener(onTransferChanged);
     try {
       final existing = ref.read(sendProvider).values.firstWhereOrNull((s) => s.target.fingerprint == fp);
       if (existing != null) {
@@ -587,17 +643,58 @@ class DistributeNotifier extends ChangeNotifier {
             background: true,
           );
 
+      // Capture any final finished statuses if session is still present (e.g. partial failure)
+      onTransferChanged();
+
+      var deletedCount = 0;
+      var deleteFailedCount = 0;
+      if (shouldDeleteAfterSend && succeededPaths.isNotEmpty) {
+        final deletedItemIds = <String>{};
+        for (final path in succeededPaths) {
+          if (path.startsWith('content://')) {
+            continue;
+          }
+          try {
+            final localFile = File(path);
+            if (await localFile.exists()) {
+              await localFile.delete();
+              deletedCount++;
+              final ids = itemIdsByPath[path];
+              if (ids != null) {
+                deletedItemIds.addAll(ids);
+              }
+            }
+          } catch (_) {
+            deleteFailedCount++;
+          }
+        }
+        if (deletedItemIds.isNotEmpty) {
+          _removeFilesInternally(deletedItemIds);
+        }
+      }
+
+      final String deleteSuffix;
+      if (deletedCount > 0 && deleteFailedCount == 0) {
+        deleteSuffix = ' · 已删本地 $deletedCount 个';
+      } else if (deletedCount > 0 && deleteFailedCount > 0) {
+        deleteSuffix = ' · 已删本地 $deletedCount 个，删失败 $deleteFailedCount 个';
+      } else if (deleteFailedCount > 0) {
+        deleteSuffix = ' · 删本地失败 $deleteFailedCount 个';
+      } else {
+        deleteSuffix = '';
+      }
+
       final after = ref.read(sendProvider).values.firstWhereOrNull((s) => s.target.fingerprint == fp);
       if (after == null) {
         if (_canceledFingerprints.contains(fp)) {
-          _setDeviceState(fp, DistributeDevicePhase.canceled, message: '已取消');
+          _setDeviceState(fp, DistributeDevicePhase.canceled, message: '已取消$deleteSuffix');
         } else {
-          _setDeviceState(fp, DistributeDevicePhase.finished, message: '已完成 (${filesToSend.length} 个文件)');
+          _setDeviceState(fp, DistributeDevicePhase.finished, message: '已完成 (${filesToSend.length} 个文件)$deleteSuffix');
         }
       } else {
         switch (after.status) {
           case SessionStatus.finished:
-            _setDeviceState(fp, DistributeDevicePhase.finished, message: '已完成 (${filesToSend.length} 个文件)');
+            _setDeviceState(fp, DistributeDevicePhase.finished, message: '已完成 (${filesToSend.length} 个文件)$deleteSuffix');
           case SessionStatus.declined:
             _setDeviceState(fp, DistributeDevicePhase.failed, message: '对方拒绝接收');
           case SessionStatus.recipientBusy:
@@ -605,24 +702,25 @@ class DistributeNotifier extends ChangeNotifier {
           case SessionStatus.tooManyAttempts:
             _setDeviceState(fp, DistributeDevicePhase.failed, message: '请求次数过多');
           case SessionStatus.canceledBySender:
-            _setDeviceState(fp, DistributeDevicePhase.canceled, message: '已取消');
+            _setDeviceState(fp, DistributeDevicePhase.canceled, message: '已取消$deleteSuffix');
           case SessionStatus.canceledByReceiver:
-            _setDeviceState(fp, DistributeDevicePhase.canceled, message: '对方已取消');
+            _setDeviceState(fp, DistributeDevicePhase.canceled, message: '对方已取消$deleteSuffix');
           case SessionStatus.finishedWithErrors:
             final err = after.errorMessage;
             _setDeviceState(
               fp,
               DistributeDevicePhase.failed,
-              message: err != null && err.isNotEmpty ? '发送出错: $err' : '部分文件发送失败',
+              message: err != null && err.isNotEmpty ? '发送出错: $err$deleteSuffix' : '部分文件发送失败$deleteSuffix',
             );
           case SessionStatus.waiting:
           case SessionStatus.sending:
-            _setDeviceState(fp, DistributeDevicePhase.failed, message: '传输中断');
+            _setDeviceState(fp, DistributeDevicePhase.failed, message: '传输中断$deleteSuffix');
         }
       }
     } catch (e) {
       _setDeviceState(fp, DistributeDevicePhase.failed, message: '发送异常: $e');
     } finally {
+      transferNotifier.removeListener(onTransferChanged);
       _activeSendingFingerprints.remove(fp);
       notifyListeners();
     }
@@ -701,6 +799,22 @@ class DistributeNotifier extends ChangeNotifier {
       clearStatusMessage: clearMessage,
     );
     notifyListeners();
+  }
+
+  void _removeFilesInternally(Set<String> ids) {
+    _allFiles.removeWhere((item) => ids.contains(item.id));
+    for (final id in ids) {
+      _fileById.remove(id);
+    }
+    _selectedPoolFileIds.removeAll(ids);
+    for (final entry in _deviceRecords.entries.toList()) {
+      if (entry.value.fileIds.any(ids.contains)) {
+        _deviceRecords[entry.key] = entry.value.copyWith(
+          fileIds: entry.value.fileIds.where((fid) => !ids.contains(fid)).toList(),
+        );
+      }
+    }
+    _reindexOnly();
   }
 
   void _sortAndReindex() {
