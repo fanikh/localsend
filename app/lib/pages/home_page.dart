@@ -6,9 +6,11 @@ import 'package:localsend_app/config/init.dart';
 import 'package:localsend_app/config/theme.dart';
 import 'package:localsend_app/gen/strings.g.dart';
 import 'package:localsend_app/pages/home_page_controller.dart';
+import 'package:localsend_app/pages/tabs/distribute_tab.dart';
 import 'package:localsend_app/pages/tabs/receive_tab.dart';
 import 'package:localsend_app/pages/tabs/send_tab.dart';
 import 'package:localsend_app/pages/tabs/settings_tab.dart';
+import 'package:localsend_app/provider/distribute_provider.dart';
 import 'package:localsend_app/provider/selection/selected_sending_files_provider.dart';
 import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/widget/responsive_builder.dart';
@@ -17,6 +19,7 @@ import 'package:refena_flutter/refena_flutter.dart';
 enum HomeTab {
   receive(Icons.wifi),
   send(Icons.send),
+  distribute(Icons.call_split),
   settings(Icons.settings)
   ;
 
@@ -30,6 +33,11 @@ enum HomeTab {
         return t.receiveTab.title;
       case HomeTab.send:
         return t.sendTab.title;
+      case HomeTab.distribute:
+        return switch (LocaleSettings.currentLocale) {
+          AppLocale.zhCn || AppLocale.zhHk || AppLocale.zhTw => '文件分发',
+          _ => 'Distribute',
+        };
       case HomeTab.settings:
         return t.settingsTab.title;
     }
@@ -86,6 +94,17 @@ class _HomePageState extends State<HomePage> with Refena {
         // the drop may contain a mix of files and directories
         final droppedDirectories = event.files.where((file) => Directory(file.path).existsSync()).toList();
         final droppedFiles = event.files.where((file) => !Directory(file.path).existsSync()).toList();
+
+        if (vm.currentTab == HomeTab.distribute) {
+          final distributeNotifier = ref.notifier(distributeProvider);
+          for (final directory in droppedDirectories) {
+            await distributeNotifier.addDirectory(directory.path);
+          }
+          if (droppedFiles.isNotEmpty) {
+            await distributeNotifier.addXFiles(droppedFiles);
+          }
+          return;
+        }
 
         for (final directory in droppedDirectories) {
           await ref.redux(selectedSendingFilesProvider).dispatchAsync(AddDirectoryAction(directory.path));
@@ -145,6 +164,7 @@ class _HomePageState extends State<HomePage> with Refena {
                           children: const [
                             ReceiveTab(),
                             SendTab(),
+                            DistributeTab(),
                             SettingsTab(),
                           ],
                         ),
