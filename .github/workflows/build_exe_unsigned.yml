@@ -32,6 +32,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Ensure unzip is available
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+            "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -72,4 +79,24 @@ jobs:
         with:
           name: windows-exe-x86-64-unsigned
           path: ${{ runner.temp }}\inno-result\LocalSend-${{ needs.build.outputs.version }}-windows-x86-64.exe
+          if-no-files-found: error
+
+      - name: Prepare portable zip
+        run: |
+          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\portable" | Out-Null
+          Copy-Item -Path "app\build\windows\x64\runner\Release\*" -Destination "${{ runner.temp }}\portable" -Recurse
+          Copy-Item -Path "support\build\windows\x64\msvcp140.dll" -Destination "${{ runner.temp }}\portable"
+          Copy-Item -Path "support\build\windows\x64\vcruntime140.dll" -Destination "${{ runner.temp }}\portable"
+          Copy-Item -Path "support\build\windows\x64\vcruntime140_1.dll" -Destination "${{ runner.temp }}\portable"
+          Set-Content -Path "${{ runner.temp }}\portable\settings.json" -Value "{}" -Encoding ascii
+          Remove-Item -Force -ErrorAction SilentlyContinue "${{ runner.temp }}\portable\localsend_msix_helper.msix"
+          Remove-Item -Force -ErrorAction SilentlyContinue "${{ runner.temp }}\portable\install_msix_helper.ps1"
+          Remove-Item -Force -ErrorAction SilentlyContinue "${{ runner.temp }}\portable\localsend_app.exe.manifest"
+          Compress-Archive -Path "${{ runner.temp }}\portable\*" -DestinationPath "${{ runner.temp }}\LocalSend-${{ needs.build.outputs.version }}-windows-x86-64-portable.zip" -Force
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-zip-x86-64-unsigned
+          path: ${{ runner.temp }}\LocalSend-${{ needs.build.outputs.version }}-windows-x86-64-portable.zip
           if-no-files-found: error
