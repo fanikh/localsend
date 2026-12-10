@@ -1,5 +1,5 @@
 import 'package:collection/collection.dart';
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector/file_selector.dart' show openFiles;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/config/theme.dart';
