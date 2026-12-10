@@ -275,6 +275,27 @@ class _DistributeTabState extends State<DistributeTab> with Refena {
                       ),
                     ],
                   ),
+                  Tooltip(
+                    message: '开启后，每个文件上传成功将自动删除本地原文件（发送失败、被拒或取消的文件不会删除）',
+                    child: FilterChip(
+                      selected: distribute.deleteAfterSend,
+                      selectedColor: colorScheme.errorContainer,
+                      checkmarkColor: colorScheme.onErrorContainer,
+                      side: distribute.deleteAfterSend ? BorderSide(color: colorScheme.error) : null,
+                      avatar: Icon(
+                        distribute.deleteAfterSend ? Icons.delete_forever : Icons.delete_outline,
+                        size: 16,
+                        color: distribute.deleteAfterSend ? colorScheme.error : colorScheme.onSurfaceVariant,
+                      ),
+                      label: Text(
+                        '发送后删除本地文件',
+                        style: distribute.deleteAfterSend
+                            ? TextStyle(color: colorScheme.onErrorContainer, fontWeight: FontWeight.w600)
+                            : null,
+                      ),
+                      onSelected: distribute.isDispatching ? null : distribute.setDeleteAfterSend,
+                    ),
+                  ),
                 ],
               ),
             ],
@@ -361,9 +382,19 @@ class _DistributeTabState extends State<DistributeTab> with Refena {
                 )
               else
                 FilledButton.icon(
+                  style: distribute.deleteAfterSend
+                      ? FilledButton.styleFrom(
+                          backgroundColor: colorScheme.error,
+                          foregroundColor: colorScheme.onError,
+                        )
+                      : null,
                   onPressed: readyDevices.isEmpty ? null : () async => await distribute.sendAll(ref, onlineDevices),
-                  icon: const Icon(Icons.send, size: 18),
-                  label: Text(readyDevices.isEmpty ? '发送全部' : '发送全部 (${readyDevices.length} 台)'),
+                  icon: Icon(distribute.deleteAfterSend ? Icons.delete_sweep : Icons.send, size: 18),
+                  label: Text(
+                    readyDevices.isEmpty
+                        ? (distribute.deleteAfterSend ? '发送全部并删原文件' : '发送全部')
+                        : (distribute.deleteAfterSend ? '发送全部并删原文件 (${readyDevices.length} 台)' : '发送全部 (${readyDevices.length} 台)'),
+                  ),
                 ),
             ],
           ),
@@ -403,6 +434,30 @@ class _FilePoolPanel extends StatelessWidget {
                 style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
               ),
               const Spacer(),
+              SegmentedButton<DistributePoolViewMode>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                segments: const [
+                  ButtonSegment(
+                    value: DistributePoolViewMode.card,
+                    icon: Icon(Icons.grid_view, size: 16),
+                    label: Text('卡片'),
+                    tooltip: '卡片网格视图',
+                  ),
+                  ButtonSegment(
+                    value: DistributePoolViewMode.list,
+                    icon: Icon(Icons.view_list, size: 16),
+                    label: Text('列表'),
+                    tooltip: '紧凑列表视图',
+                  ),
+                ],
+                selected: {distribute.poolViewMode},
+                onSelectionChanged: (selection) => distribute.setPoolViewMode(selection.first),
+              ),
+              const SizedBox(width: 10),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                 decoration: BoxDecoration(
@@ -448,7 +503,8 @@ class _FilePoolPanel extends StatelessWidget {
                       ],
                     ),
                   )
-                : GridView.builder(
+                : distribute.poolViewMode == DistributePoolViewMode.card
+                ? GridView.builder(
                     gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                       maxCrossAxisExtent: 190,
                       mainAxisSpacing: 10,
@@ -460,6 +516,27 @@ class _FilePoolPanel extends StatelessWidget {
                       final item = poolFiles[index];
                       final isSelected = selectedPoolIds.contains(item.id);
                       return _PoolFileCard(
+                        item: item,
+                        isSelected: isSelected,
+                        disabled: distribute.isDispatching,
+                        onTap: () => distribute.toggleSelectPoolFile(item.id),
+                        onDoubleTap: () async {
+                          final path = item.file.path;
+                          if (path != null) {
+                            await openFile(context, item.file.fileType, path);
+                          }
+                        },
+                        onRemove: () => distribute.removeFile(item.id),
+                      );
+                    },
+                  )
+                : ListView.separated(
+                    itemCount: poolFiles.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 6),
+                    itemBuilder: (context, index) {
+                      final item = poolFiles[index];
+                      final isSelected = selectedPoolIds.contains(item.id);
+                      return _PoolFileListTile(
                         item: item,
                         isSelected: isSelected,
                         disabled: distribute.isDispatching,
@@ -509,10 +586,13 @@ class _FilePoolPanel extends StatelessWidget {
             ],
           ),
           Text(
-            '单击选择 · 双击预览 · 拖拽添加 · 原文件保留',
+            distribute.deleteAfterSend
+                ? '单击选择 · 双击预览 · 拖拽添加 · 注意：已开启发送成功后自动删除本地原文件'
+                : '单击选择 · 双击预览 · 拖拽添加 · 原文件保留',
             style: theme.textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
+              color: distribute.deleteAfterSend ? colorScheme.error : colorScheme.onSurfaceVariant,
               fontSize: 11,
+              fontWeight: distribute.deleteAfterSend ? FontWeight.w600 : null,
             ),
           ),
         ],
@@ -622,6 +702,111 @@ class _PoolFileCard extends StatelessWidget {
                 style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PoolFileListTile extends StatelessWidget {
+  final DistributeFileItem item;
+  final bool isSelected;
+  final bool disabled;
+  final VoidCallback onTap;
+  final Future<void> Function() onDoubleTap;
+  final VoidCallback onRemove;
+
+  const _PoolFileListTile({
+    required this.item,
+    required this.isSelected,
+    required this.disabled,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final orderLabel = item.orderIndex.toString().padLeft(2, '0');
+
+    return Material(
+      color: isSelected ? colorScheme.primaryContainer.withValues(alpha: 0.25) : theme.cardColorWithElevation,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        onDoubleTap: () async => await onDoubleTap(),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isSelected ? colorScheme.primary : theme.dividerColor,
+              width: isSelected ? 1.6 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                isSelected ? Icons.check_box : Icons.check_box_outline_blank,
+                size: 18,
+                color: isSelected ? colorScheme.primary : colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 24,
+                child: Text(
+                  orderLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 32,
+                height: 32,
+                child: FittedBox(
+                  fit: BoxFit.contain,
+                  child: SmartFileThumbnail.fromCrossFile(item.file),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Tooltip(
+                  message: item.file.path ?? item.file.name,
+                  waitDuration: const Duration(milliseconds: 500),
+                  child: Text(
+                    item.file.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                item.file.size.asReadableFileSize,
+                style: theme.textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: disabled ? null : onRemove,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(
+                    Icons.close,
+                    size: 16,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             ],
           ),
