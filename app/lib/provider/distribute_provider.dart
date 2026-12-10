@@ -3,13 +3,11 @@ import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:localsend_app/model/cross_file.dart';
-import 'package:localsend_app/provider/file_transfer_provider.dart';
 import 'package:localsend_app/provider/network/send_provider.dart';
 import 'package:localsend_app/util/native/channel/android_channel.dart' as android_channel;
 import 'package:localsend_app/util/native/cross_file_converters.dart';
 import 'package:localsend_app/util/send_ignore.dart';
 import 'package:localsend_isolates/model/device.dart';
-import 'package:localsend_isolates/model/file_status.dart';
 import 'package:localsend_isolates/model/session_status.dart';
 import 'package:localsend_isolates/rust/api/metadata.dart';
 import 'package:localsend_isolates/util/content_uri_helper.dart';
@@ -610,25 +608,8 @@ class DistributeNotifier extends ChangeNotifier {
     _canceledFingerprints.remove(fp);
     _setDeviceState(fp, DistributeDevicePhase.sending, clearMessage: true);
 
-    final transferNotifier = ref.read(fileTransferProvider);
     final succeededPaths = <String>{};
 
-    void onTransferChanged() {
-      final currentSession = ref.read(sendProvider).values.firstWhereOrNull((s) => s.target.fingerprint == fp);
-      if (currentSession == null) {
-        return;
-      }
-      for (final entry in currentSession.files.entries) {
-        if (transferNotifier.getStatus(sessionId: currentSession.sessionId, fileId: entry.key) == FileStatus.finished) {
-          final path = entry.value.path;
-          if (path != null && path.isNotEmpty) {
-            succeededPaths.add(path);
-          }
-        }
-      }
-    }
-
-    transferNotifier.addListener(onTransferChanged);
     try {
       final existing = ref.read(sendProvider).values.firstWhereOrNull((s) => s.target.fingerprint == fp);
       if (existing != null) {
@@ -641,10 +622,12 @@ class DistributeNotifier extends ChangeNotifier {
             target: device,
             files: filesToSend,
             background: true,
+            onFileFinished: (path) {
+              if (path != null && path.isNotEmpty) {
+                succeededPaths.add(path);
+              }
+            },
           );
-
-      // Capture any final finished statuses if session is still present (e.g. partial failure)
-      onTransferChanged();
 
       var deletedCount = 0;
       var deleteFailedCount = 0;
@@ -720,7 +703,6 @@ class DistributeNotifier extends ChangeNotifier {
     } catch (e) {
       _setDeviceState(fp, DistributeDevicePhase.failed, message: '发送异常: $e');
     } finally {
-      transferNotifier.removeListener(onTransferChanged);
       _activeSendingFingerprints.remove(fp);
       notifyListeners();
     }
