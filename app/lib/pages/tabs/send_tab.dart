@@ -167,6 +167,47 @@ class SendTab extends StatelessWidget {
                 ),
               ),
             ],
+            Padding(
+              padding: const EdgeInsets.only(left: _horizontalPadding, right: _horizontalPadding, top: 2, bottom: 6),
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Tooltip(
+                    message: '开启后，每个文件上传成功将自动删除本地原文件（发送失败、被拒或取消的文件不会删除）',
+                    child: FilterChip(
+                      selected: vm.deleteAfterSend,
+                      selectedColor: Theme.of(context).colorScheme.errorContainer,
+                      checkmarkColor: Theme.of(context).colorScheme.onErrorContainer,
+                      side: vm.deleteAfterSend ? BorderSide(color: Theme.of(context).colorScheme.error) : null,
+                      avatar: Icon(
+                        vm.deleteAfterSend ? Icons.delete_forever : Icons.delete_outline,
+                        size: 16,
+                        color: vm.deleteAfterSend ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      label: Text(
+                        '发送后删除本地文件',
+                        style: vm.deleteAfterSend
+                            ? TextStyle(color: Theme.of(context).colorScheme.onErrorContainer, fontWeight: FontWeight.w600)
+                            : null,
+                      ),
+                      onSelected: vm.onToggleDeleteAfterSend,
+                    ),
+                  ),
+                  if (vm.deleteAfterSend)
+                    Text(
+                      vm.sendMode == SendMode.multiple
+                          ? '注意：多接收者模式下发完第一台即删除原文件'
+                          : '已开启：上传成功后自动删除原文件',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.error,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
+              ),
+            ),
             Row(
               children: [
                 const SizedBox(width: _horizontalPadding),

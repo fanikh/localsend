@@ -24,10 +24,12 @@ import 'package:routerino/routerino.dart';
 
 class SendTabVm {
   final SendMode sendMode;
+  final bool deleteAfterSend;
   final List<CrossFile> selectedFiles;
   final List<String> localIps;
   final Iterable<Device> nearbyDevices;
   final List<FavoriteDevice> favoriteDevices;
+  final void Function(bool value) onToggleDeleteAfterSend;
   final Future<void> Function(BuildContext context) onTapAddress;
   final Future<void> Function(BuildContext context) onTapFavorite;
   final Future<void> Function(BuildContext context, SendMode mode) onTapSendMode;
@@ -36,10 +38,12 @@ class SendTabVm {
 
   const SendTabVm({
     required this.sendMode,
+    required this.deleteAfterSend,
     required this.selectedFiles,
     required this.localIps,
     required this.nearbyDevices,
     required this.favoriteDevices,
+    required this.onToggleDeleteAfterSend,
     required this.onTapAddress,
     required this.onTapFavorite,
     required this.onTapSendMode,
@@ -50,6 +54,7 @@ class SendTabVm {
 
 final sendTabVmProvider = ViewProvider((ref) {
   final sendMode = ref.watch(settingsProvider.select((s) => s.sendMode));
+  final deleteAfterSend = ref.watch(sendDeleteAfterSendProvider);
   final selectedFiles = ref.watch(selectedSendingFilesProvider);
   final localIps = ref.watch(localIpProvider).localIps;
   final nearbyDevices = ref.watch(nearbyDevicesProvider).allDevices.values;
@@ -57,10 +62,14 @@ final sendTabVmProvider = ViewProvider((ref) {
 
   return SendTabVm(
     sendMode: sendMode,
+    deleteAfterSend: deleteAfterSend,
     selectedFiles: selectedFiles,
     localIps: localIps,
     nearbyDevices: nearbyDevices,
     favoriteDevices: favoriteDevices,
+    onToggleDeleteAfterSend: (value) {
+      ref.notifier(sendDeleteAfterSendProvider).setState((_) => value);
+    },
     onTapAddress: (context) async {
       var files = ref.read(selectedSendingFilesProvider);
       if (files.isEmpty) {
@@ -86,6 +95,7 @@ final sendTabVmProvider = ViewProvider((ref) {
               target: device,
               files: files,
               background: false,
+              deleteLocalFileAfterSend: ref.read(sendDeleteAfterSendProvider),
             );
       }
     },
@@ -115,6 +125,7 @@ final sendTabVmProvider = ViewProvider((ref) {
               target: device,
               files: files,
               background: false,
+              deleteLocalFileAfterSend: ref.read(sendDeleteAfterSendProvider),
             );
       }
     },
@@ -163,6 +174,7 @@ final sendTabVmProvider = ViewProvider((ref) {
             target: device,
             files: files,
             background: false,
+            deleteLocalFileAfterSend: ref.read(sendDeleteAfterSendProvider),
           );
     },
     onTapDeviceMultiSend: (context, device) async {
@@ -215,6 +227,7 @@ final sendTabVmProvider = ViewProvider((ref) {
             target: device,
             files: files,
             background: true,
+            deleteLocalFileAfterSend: ref.read(sendDeleteAfterSendProvider),
           );
     },
   );
