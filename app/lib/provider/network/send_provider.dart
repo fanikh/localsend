@@ -33,6 +33,7 @@ import 'package:logging/logging.dart';
 import 'package:refena_flutter/addons.dart';
 import 'package:refena_flutter/refena_flutter.dart';
 import 'package:routerino/routerino.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uri_content/uri_content.dart';
 import 'package:uuid/uuid.dart';
 
@@ -43,6 +44,44 @@ final _logger = Logger('Send');
 final sendDeleteAfterSendProvider = StateProvider<bool>((ref) {
   return false;
 }, debugLabel: 'sendDeleteAfterSendProvider');
+
+const _sendConcurrencyPrefsKey = 'ls_send_concurrency';
+const supportedSendConcurrencies = [1, 2, 4];
+
+/// Number of files uploaded in parallel per send session (1 = single-threaded sequential).
+final sendConcurrencyProvider = NotifierProvider<SendConcurrencyNotifier, int>((ref) {
+  return SendConcurrencyNotifier();
+}, debugLabel: 'sendConcurrencyProvider');
+
+class SendConcurrencyNotifier extends Notifier<int> {
+  @override
+  int init() {
+    unawaited(_load());
+    return 1;
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getInt(_sendConcurrencyPrefsKey);
+      if (saved != null && supportedSendConcurrencies.contains(saved)) {
+        state = saved;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setConcurrency(int value) async {
+    final normalized = supportedSendConcurrencies.contains(value) ? value : 1;
+    if (state == normalized) {
+      return;
+    }
+    state = normalized;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_sendConcurrencyPrefsKey, normalized);
+    } catch (_) {}
+  }
+}
 
 /// This provider manages sending files to other devices.
 ///
@@ -636,6 +675,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       return;
     }
 
+    final concurrency = ref.read(sendConcurrencyProvider);
     final taskResult = ref
         .redux(parentIsolateProvider)
         .dispatchTakeResult(
@@ -643,6 +683,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
             remoteSessionId: sessionState.remoteSessionId,
             files: uploadFiles,
             device: sessionState.target,
+            concurrency: concurrency,
           ),
         );
 
