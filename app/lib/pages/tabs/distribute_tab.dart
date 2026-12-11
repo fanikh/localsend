@@ -134,6 +134,7 @@ class _DistributeTabState extends State<DistributeTab> with Refena {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final distribute = context.ref.watch(distributeProvider);
+    final sendConcurrency = context.ref.watch(sendConcurrencyProvider);
     final nearbyState = context.ref.watch(nearbyDevicesProvider);
     final animations = context.ref.watch(animationProvider);
 
@@ -162,7 +163,9 @@ class _DistributeTabState extends State<DistributeTab> with Refena {
                   const SizedBox(width: 12),
                   Flexible(
                     child: Text(
-                      '单线程顺序发送（并发=1）· 手机端开启「快速保存」可自动接收',
+                      sendConcurrency == 1
+                          ? '单线程顺序发送（并发=1）· 手机端开启「快速保存」可自动接收'
+                          : '多线程并发发送（每台并发=$sendConcurrency）· 手机端开启「快速保存」可自动接收',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -267,11 +270,45 @@ class _DistributeTabState extends State<DistributeTab> with Refena {
                           ButtonSegment(
                             value: DistributeDispatchMode.parallel,
                             label: Text('多台同时'),
-                            tooltip: '多台手机同时发送，但每台手机内部仍保持并发=1顺序发送',
+                            tooltip: '多台手机同时发送，每台手机内部按「传输线程」设置运行',
                           ),
                         ],
                         selected: {distribute.dispatchMode},
                         onSelectionChanged: distribute.isDispatching ? null : (selection) => distribute.setDispatchMode(selection.first),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '传输线程：',
+                        style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                      ),
+                      SegmentedButton<int>(
+                        showSelectedIcon: false,
+                        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                        segments: const [
+                          ButtonSegment(
+                            value: 1,
+                            label: Text('单线程'),
+                            tooltip: '并发=1，按顺序逐个传输（001 → 002 → 003）',
+                          ),
+                          ButtonSegment(
+                            value: 2,
+                            label: Text('2线程'),
+                            tooltip: '并发=2，同时传输 2 个文件（原版默认）',
+                          ),
+                          ButtonSegment(
+                            value: 4,
+                            label: Text('4线程'),
+                            tooltip: '并发=4，同时传输 4 个文件（适合大量小文件）',
+                          ),
+                        ],
+                        selected: {sendConcurrency},
+                        onSelectionChanged: distribute.isDispatching
+                            ? null
+                            : (selection) async => await ref.notifier(sendConcurrencyProvider).setConcurrency(selection.first),
                       ),
                     ],
                   ),

@@ -25,11 +25,13 @@ import 'package:routerino/routerino.dart';
 class SendTabVm {
   final SendMode sendMode;
   final bool deleteAfterSend;
+  final int sendConcurrency;
   final List<CrossFile> selectedFiles;
   final List<String> localIps;
   final Iterable<Device> nearbyDevices;
   final List<FavoriteDevice> favoriteDevices;
   final void Function(bool value) onToggleDeleteAfterSend;
+  final Future<void> Function(int value) onSelectConcurrency;
   final Future<void> Function(BuildContext context) onTapAddress;
   final Future<void> Function(BuildContext context) onTapFavorite;
   final Future<void> Function(BuildContext context, SendMode mode) onTapSendMode;
@@ -39,11 +41,13 @@ class SendTabVm {
   const SendTabVm({
     required this.sendMode,
     required this.deleteAfterSend,
+    required this.sendConcurrency,
     required this.selectedFiles,
     required this.localIps,
     required this.nearbyDevices,
     required this.favoriteDevices,
     required this.onToggleDeleteAfterSend,
+    required this.onSelectConcurrency,
     required this.onTapAddress,
     required this.onTapFavorite,
     required this.onTapSendMode,
@@ -55,6 +59,7 @@ class SendTabVm {
 final sendTabVmProvider = ViewProvider((ref) {
   final sendMode = ref.watch(settingsProvider.select((s) => s.sendMode));
   final deleteAfterSend = ref.watch(sendDeleteAfterSendProvider);
+  final sendConcurrency = ref.watch(sendConcurrencyProvider);
   final selectedFiles = ref.watch(selectedSendingFilesProvider);
   final localIps = ref.watch(localIpProvider).localIps;
   final nearbyDevices = ref.watch(nearbyDevicesProvider).allDevices.values;
@@ -63,12 +68,16 @@ final sendTabVmProvider = ViewProvider((ref) {
   return SendTabVm(
     sendMode: sendMode,
     deleteAfterSend: deleteAfterSend,
+    sendConcurrency: sendConcurrency,
     selectedFiles: selectedFiles,
     localIps: localIps,
     nearbyDevices: nearbyDevices,
     favoriteDevices: favoriteDevices,
     onToggleDeleteAfterSend: (value) {
       ref.notifier(sendDeleteAfterSendProvider).setState((_) => value);
+    },
+    onSelectConcurrency: (value) async {
+      await ref.notifier(sendConcurrencyProvider).setConcurrency(value);
     },
     onTapAddress: (context) async {
       var files = ref.read(selectedSendingFilesProvider);

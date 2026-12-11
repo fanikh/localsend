@@ -170,10 +170,44 @@ class SendTab extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(left: _horizontalPadding, right: _horizontalPadding, top: 2, bottom: 6),
               child: Wrap(
-                spacing: 10,
-                runSpacing: 6,
+                spacing: 12,
+                runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '传输线程：',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      SegmentedButton<int>(
+                        showSelectedIcon: false,
+                        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                        segments: const [
+                          ButtonSegment(
+                            value: 1,
+                            label: Text('单线程'),
+                            tooltip: '并发=1，按顺序逐个传输（001 → 002 → 003）',
+                          ),
+                          ButtonSegment(
+                            value: 2,
+                            label: Text('2线程'),
+                            tooltip: '并发=2，同时传输 2 个文件（原版默认）',
+                          ),
+                          ButtonSegment(
+                            value: 4,
+                            label: Text('4线程'),
+                            tooltip: '并发=4，同时传输 4 个文件（适合大量小文件）',
+                          ),
+                        ],
+                        selected: {vm.sendConcurrency},
+                        onSelectionChanged: (selection) async => await vm.onSelectConcurrency(selection.first),
+                      ),
+                    ],
+                  ),
                   Tooltip(
                     message: '开启后，每个文件上传成功将自动删除本地原文件（发送失败、被拒或取消的文件不会删除）',
                     child: FilterChip(
