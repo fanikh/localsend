@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:localsend_app/model/cross_file.dart';
 import 'package:localsend_app/model/send_mode.dart';
@@ -38,6 +39,11 @@ import 'package:uuid/uuid.dart';
 const _uuid = Uuid();
 final _logger = Logger('Send');
 
+/// Whether local source files should be deleted after successful upload from the Send tab.
+final sendDeleteAfterSendProvider = StateProvider<bool>((ref) {
+  return false;
+}, debugLabel: 'sendDeleteAfterSendProvider');
+
 /// This provider manages sending files to other devices.
 ///
 /// In contrast to [serverProvider], this provider does not manage a server.
@@ -62,6 +68,9 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
   /// Optional per-session callback invoked whenever a single file finishes uploading.
   /// Session ID -> Callback receiving the local file path (if any)
   final _onFileFinishedCallbacks = <String, void Function(String? path)>{};
+
+  /// Sessions that should delete each local source file once its upload finishes.
+  final _deleteLocalFileSessions = <String>{};
 
   @override
   Map<String, SendSessionState> init() {
@@ -94,6 +103,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     required List<CrossFile> files,
     required bool background,
     void Function(String? path)? onFileFinished,
+    bool deleteLocalFileAfterSend = false,
   }) async {
     // Pinned to the device the user picked, so the request is not sent at all
     // if someone else answers on that address.
@@ -101,6 +111,9 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     final sessionId = _uuid.v4();
     if (onFileFinished != null) {
       _onFileFinishedCallbacks[sessionId] = onFileFinished;
+    }
+    if (deleteLocalFileAfterSend) {
+      _deleteLocalFileSessions.add(sessionId);
     }
     final createChecksums = ref.read(settingsProvider).createChecksums;
 
@@ -671,7 +684,11 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
                 );
             _updateForegroundServiceProgress(sessionId);
             ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: event.fileId, status: FileStatus.finished);
-            _onFileFinishedCallbacks[sessionId]?.call(state[sessionId]?.files[event.fileId]?.path);
+            final finishedPath = state[sessionId]?.files[event.fileId]?.path;
+            _onFileFinishedCallbacks[sessionId]?.call(finishedPath);
+            if (_deleteLocalFileSessions.contains(sessionId) && finishedPath != null && finishedPath.isNotEmpty) {
+              unawaited(_deleteLocalFileAfterUpload(finishedPath));
+            }
           case HttpUploadFileFailedEvent():
             _logger.warning('Error while sending file ${state[sessionId]?.files[event.fileId]?.file.fileName}: ${event.error}');
             ref.notifier(fileTransferProvider).setStatus(sessionId: sessionId, fileId: event.fileId, status: FileStatus.failed);
@@ -793,6 +810,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     _hashCancelTokens.remove(sessionId)?.cancel();
     _prepareUploadCancelTokens.remove(sessionId)?.cancel();
     _onFileFinishedCallbacks.remove(sessionId);
+    _deleteLocalFileSessions.remove(sessionId);
     state = state.removeSession(ref, sessionId);
     if (sessionState.status == SessionStatus.finished && ref.read(settingsProvider).sendMode == SendMode.single) {
       // clear selected files
@@ -813,6 +831,7 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
     }
     _prepareUploadCancelTokens.clear();
     _onFileFinishedCallbacks.clear();
+    _deleteLocalFileSessions.clear();
     state = {};
     ref.notifier(fileTransferProvider).removeAllSessions();
   }
@@ -822,6 +841,26 @@ class SendNotifier extends Notifier<Map<String, SendSessionState>> {
       sessionId: sessionId,
       state: (s) => s?.copyWith(background: background),
     );
+  }
+
+  Future<void> _deleteLocalFileAfterUpload(String path) async {
+    if (path.startsWith('content://')) {
+      return;
+    }
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+        _logger.info('Deleted local file after successful upload: $path');
+      }
+      final selected = ref.read(selectedSendingFilesProvider);
+      final index = selected.indexWhere((f) => f.path == path);
+      if (index != -1) {
+        ref.redux(selectedSendingFilesProvider).dispatch(RemoveSelectedFileAction(index));
+      }
+    } catch (e) {
+      _logger.warning('Failed to delete local file after upload: $path', e);
+    }
   }
 }
 
