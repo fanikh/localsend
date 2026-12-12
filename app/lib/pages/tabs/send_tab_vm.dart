@@ -30,7 +30,7 @@ class SendTabVm {
   final List<String> localIps;
   final Iterable<Device> nearbyDevices;
   final List<FavoriteDevice> favoriteDevices;
-  final void Function(bool value) onToggleDeleteAfterSend;
+  final Future<void> Function(bool value) onToggleDeleteAfterSend;
   final Future<void> Function(int value) onSelectConcurrency;
   final Future<void> Function(BuildContext context) onTapAddress;
   final Future<void> Function(BuildContext context) onTapFavorite;
@@ -73,8 +73,8 @@ final sendTabVmProvider = ViewProvider((ref) {
     localIps: localIps,
     nearbyDevices: nearbyDevices,
     favoriteDevices: favoriteDevices,
-    onToggleDeleteAfterSend: (value) {
-      ref.notifier(sendDeleteAfterSendProvider).setState((_) => value);
+    onToggleDeleteAfterSend: (value) async {
+      await ref.notifier(sendDeleteAfterSendProvider).setValue(value);
     },
     onSelectConcurrency: (value) async {
       await ref.notifier(sendConcurrencyProvider).setConcurrency(value);

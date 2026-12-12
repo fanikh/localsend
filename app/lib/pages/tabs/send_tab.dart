@@ -226,7 +226,7 @@ class SendTab extends StatelessWidget {
                             ? TextStyle(color: Theme.of(context).colorScheme.onErrorContainer, fontWeight: FontWeight.w600)
                             : null,
                       ),
-                      onSelected: vm.onToggleDeleteAfterSend,
+                      onSelected: (value) async => await vm.onToggleDeleteAfterSend(value),
                     ),
                   ),
                   if (vm.deleteAfterSend)

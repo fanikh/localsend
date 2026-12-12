@@ -895,11 +895,6 @@ class _DevicesPanel extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
               const Spacer(),
-              Text(
-                '已选 $selectedOnlineCount 台',
-                style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.primary, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(width: 4),
               Tooltip(
                 message: '通过 IP 手动添加设备',
                 child: IconButton(
@@ -923,7 +918,36 @@ class _DevicesPanel extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                '已选 $selectedOnlineCount / ${onlineDevices.length} 台',
+                style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.primary, fontWeight: FontWeight.w600),
+              ),
+              const Spacer(),
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                ),
+                onPressed: distribute.isDispatching || onlineDevices.isEmpty || selectedOnlineCount == onlineDevices.length
+                    ? null
+                    : () => distribute.selectAllDevices(onlineDevices),
+                child: const Text('全选'),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                ),
+                onPressed: distribute.isDispatching || selectedOnlineCount == 0
+                    ? null
+                    : () => distribute.deselectAllDevices(onlineDevices),
+                child: const Text('全部取消'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
           Expanded(
             child: onlineDevices.isEmpty
                 ? Center(
