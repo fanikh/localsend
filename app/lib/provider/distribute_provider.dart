@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:collection/collection.dart';
@@ -14,10 +15,16 @@ import 'package:localsend_isolates/util/content_uri_helper.dart';
 import 'package:localsend_isolates/util/file_path_helper.dart';
 import 'package:path/path.dart' as p;
 import 'package:refena_flutter/refena_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 const _uuid = Uuid();
 final _naturalSegmentRegex = RegExp(r'(\d+|\D+)');
+const _prefsDistributeSplitMode = 'ls_distribute_split_mode';
+const _prefsDistributeDispatchMode = 'ls_distribute_dispatch_mode';
+const _prefsDistributePoolViewMode = 'ls_distribute_pool_view_mode';
+const _prefsDistributeSortByName = 'ls_distribute_sort_by_name';
+const _prefsDistributeDeleteAfterSend = 'ls_distribute_delete_after_send';
 
 enum DistributeSplitMode {
   contiguous,
@@ -129,6 +136,61 @@ class DistributeNotifier extends ChangeNotifier {
   bool _deleteAfterSend = false;
   bool _isDispatching = false;
   bool _cancelAllRequested = false;
+  bool _prefsDirty = false;
+
+  DistributeNotifier() {
+    unawaited(_loadPrefs());
+  }
+
+  Future<void> _loadPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_prefsDirty) {
+        return;
+      }
+      final savedSplit = prefs.getString(_prefsDistributeSplitMode);
+      if (savedSplit != null) {
+        final match = DistributeSplitMode.values.firstWhereOrNull((m) => m.name == savedSplit);
+        if (match != null) {
+          _splitMode = match;
+        }
+      }
+      final savedDispatch = prefs.getString(_prefsDistributeDispatchMode);
+      if (savedDispatch != null) {
+        final match = DistributeDispatchMode.values.firstWhereOrNull((m) => m.name == savedDispatch);
+        if (match != null) {
+          _dispatchMode = match;
+        }
+      }
+      final savedView = prefs.getString(_prefsDistributePoolViewMode);
+      if (savedView != null) {
+        final match = DistributePoolViewMode.values.firstWhereOrNull((m) => m.name == savedView);
+        if (match != null) {
+          _poolViewMode = match;
+        }
+      }
+      final savedSort = prefs.getBool(_prefsDistributeSortByName);
+      if (savedSort != null) {
+        _sortByName = savedSort;
+      }
+      final savedDelete = prefs.getBool(_prefsDistributeDeleteAfterSend);
+      if (savedDelete != null) {
+        _deleteAfterSend = savedDelete;
+      }
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> _savePrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsDistributeSplitMode, _splitMode.name);
+      await prefs.setString(_prefsDistributeDispatchMode, _dispatchMode.name);
+      await prefs.setString(_prefsDistributePoolViewMode, _poolViewMode.name);
+      await prefs.setBool(_prefsDistributeSortByName, _sortByName);
+      await prefs.setBool(_prefsDistributeDeleteAfterSend, _deleteAfterSend);
+    } catch (_) {}
+  }
 
   List<DistributeFileItem> get allFiles => List.unmodifiable(_allFiles);
   DistributeSplitMode get splitMode => _splitMode;
@@ -187,6 +249,8 @@ class DistributeNotifier extends ChangeNotifier {
       return;
     }
     _splitMode = mode;
+    _prefsDirty = true;
+    unawaited(_savePrefs());
     notifyListeners();
   }
 
@@ -195,6 +259,8 @@ class DistributeNotifier extends ChangeNotifier {
       return;
     }
     _dispatchMode = mode;
+    _prefsDirty = true;
+    unawaited(_savePrefs());
     notifyListeners();
   }
 
@@ -203,6 +269,8 @@ class DistributeNotifier extends ChangeNotifier {
       return;
     }
     _poolViewMode = mode;
+    _prefsDirty = true;
+    unawaited(_savePrefs());
     notifyListeners();
   }
 
@@ -211,6 +279,8 @@ class DistributeNotifier extends ChangeNotifier {
       return;
     }
     _deleteAfterSend = value;
+    _prefsDirty = true;
+    unawaited(_savePrefs());
     notifyListeners();
   }
 
@@ -219,6 +289,8 @@ class DistributeNotifier extends ChangeNotifier {
     if (_sortByName) {
       _sortAndReindex();
     }
+    _prefsDirty = true;
+    unawaited(_savePrefs());
     notifyListeners();
   }
 
@@ -236,6 +308,8 @@ class DistributeNotifier extends ChangeNotifier {
         });
       _deviceRecords[entry.key] = entry.value.copyWith(fileIds: sortedIds);
     }
+    _prefsDirty = true;
+    unawaited(_savePrefs());
     notifyListeners();
   }
 
@@ -448,6 +522,30 @@ class DistributeNotifier extends ChangeNotifier {
 
   void includeDevice(String fingerprint) {
     if (_excludedDeviceFingerprints.remove(fingerprint)) {
+      notifyListeners();
+    }
+  }
+
+  void selectAllDevices(Iterable<Device> devices) {
+    bool changed = false;
+    for (final device in devices) {
+      if (_excludedDeviceFingerprints.remove(device.fingerprint)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  void deselectAllDevices(Iterable<Device> devices) {
+    bool changed = false;
+    for (final device in devices) {
+      if (_excludedDeviceFingerprints.add(device.fingerprint)) {
+        changed = true;
+      }
+    }
+    if (changed) {
       notifyListeners();
     }
   }
