@@ -40,10 +40,47 @@ import 'package:uuid/uuid.dart';
 const _uuid = Uuid();
 final _logger = Logger('Send');
 
+const _sendDeleteAfterSendPrefsKey = 'ls_send_delete_after_send';
+
 /// Whether local source files should be deleted after successful upload from the Send tab.
-final sendDeleteAfterSendProvider = StateProvider<bool>((ref) {
-  return false;
+final sendDeleteAfterSendProvider = NotifierProvider<SendDeleteAfterSendNotifier, bool>((ref) {
+  return SendDeleteAfterSendNotifier();
 }, debugLabel: 'sendDeleteAfterSendProvider');
+
+class SendDeleteAfterSendNotifier extends Notifier<bool> {
+  bool _dirty = false;
+
+  @override
+  bool init() {
+    unawaited(_load());
+    return false;
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_dirty) {
+        return;
+      }
+      final saved = prefs.getBool(_sendDeleteAfterSendPrefsKey);
+      if (saved != null) {
+        state = saved;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setValue(bool value) async {
+    _dirty = true;
+    if (state == value) {
+      return;
+    }
+    state = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_sendDeleteAfterSendPrefsKey, value);
+    } catch (_) {}
+  }
+}
 
 const _sendConcurrencyPrefsKey = 'ls_send_concurrency';
 const supportedSendConcurrencies = [1, 2, 4];
@@ -54,6 +91,8 @@ final sendConcurrencyProvider = NotifierProvider<SendConcurrencyNotifier, int>((
 }, debugLabel: 'sendConcurrencyProvider');
 
 class SendConcurrencyNotifier extends Notifier<int> {
+  bool _dirty = false;
+
   @override
   int init() {
     unawaited(_load());
@@ -63,6 +102,9 @@ class SendConcurrencyNotifier extends Notifier<int> {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (_dirty) {
+        return;
+      }
       final saved = prefs.getInt(_sendConcurrencyPrefsKey);
       if (saved != null && supportedSendConcurrencies.contains(saved)) {
         state = saved;
@@ -71,6 +113,7 @@ class SendConcurrencyNotifier extends Notifier<int> {
   }
 
   Future<void> setConcurrency(int value) async {
+    _dirty = true;
     final normalized = supportedSendConcurrencies.contains(value) ? value : 1;
     if (state == normalized) {
       return;
