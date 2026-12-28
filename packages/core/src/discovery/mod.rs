@@ -28,9 +28,8 @@ pub const DEFAULT_DISCOVERY_TIMEOUT: Duration = Duration::from_millis(500);
 /// Capacity of the internal multicast event channel.
 const MULTICAST_CHANNEL_SIZE: usize = 64;
 
-/// How many hosts a subnet scan probes at once, matching the Flutter app's
-/// legacy HTTP discovery.
-const SCAN_CONCURRENCY: usize = 50;
+/// How many hosts a subnet scan probes at once.
+const SCAN_CONCURRENCY: usize = 128;
 
 /// This device's TLS identity, sent as client certificate with every register
 /// request (client certificates are mandatory in HTTPS mode).
@@ -333,9 +332,10 @@ impl DiscoveryHandle {
         escalated
     }
 
-    /// Scans the `/24` subnet of the local interface address `interface_ip`
+    /// Scans the subnet of the local interface address `interface_ip`
+    /// (using the OS netmask for `/21`–`/30` subnets, falling back to `/24`)
     /// by sending every other host a register request,
-    /// for networks that do not carry multicast.
+    /// for networks that do not carry multicast or span multiple `/24` blocks.
     ///
     /// At most one scan runs per interface: a call for an address that is
     /// still being scanned returns an empty list immediately.
@@ -353,27 +353,29 @@ impl DiscoveryHandle {
             interface_ip,
         };
 
-        let client = self.state.unpinned_client()?;
-        let base = interface_ip.octets();
+        let scan_timeout = self.state.timeout.max(Duration::from_millis(1200));
+        let client = LsHttpClientV2::try_new(
+            &self.state.identity.private_key_pem,
+            &self.state.identity.cert_pem,
+            None,
+            Some(scan_timeout),
+        )?;
+        let hosts = subnet_hosts_to_scan(interface_ip);
 
         let state = &self.state;
         let client = &client;
-        let found = futures_util::stream::iter(
-            (0..=255u8)
-                .map(|host| Ipv4Addr::new(base[0], base[1], base[2], host))
-                .filter(|ip| *ip != interface_ip),
-        )
-        .map(|ip| async move {
-            state
-                .probe(client, &ip.to_string(), port, protocol)
-                .await
-                .ok()
-                .flatten()
-        })
-        .buffer_unordered(SCAN_CONCURRENCY)
-        .filter_map(std::future::ready)
-        .collect()
-        .await;
+        let found = futures_util::stream::iter(hosts)
+            .map(|ip| async move {
+                state
+                    .probe(client, &ip.to_string(), port, protocol)
+                    .await
+                    .ok()
+                    .flatten()
+            })
+            .buffer_unordered(SCAN_CONCURRENCY)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
 
         Ok(found)
     }
@@ -562,6 +564,39 @@ async fn answer_announcement(
             );
         }
     }
+}
+
+/// Resolves the host addresses to probe for `interface_ip`.
+/// Uses the actual OS IPv4 netmask when it is a contiguous `/21`–`/30` mask
+/// (automatically covering `/24`, `/23`, `/22`, and `/21` multi-segment LANs),
+/// and falls back to the `/24` block otherwise.
+fn subnet_hosts_to_scan(interface_ip: Ipv4Addr) -> Vec<Ipv4Addr> {
+    let netmask_opt = if_addrs::get_if_addrs().ok().and_then(|interfaces| {
+        interfaces.into_iter().find_map(|iface| match iface.addr {
+            if_addrs::IfAddr::V4(v4) if v4.ip == interface_ip => Some(v4.netmask),
+            _ => None,
+        })
+    });
+
+    if let Some(netmask) = netmask_opt {
+        let mask_u32 = u32::from(netmask);
+        let prefix_len = mask_u32.leading_ones();
+        if mask_u32.count_ones() == prefix_len && (21..=30).contains(&prefix_len) {
+            let ip_u32 = u32::from(interface_ip);
+            let network = ip_u32 & mask_u32;
+            let broadcast = network | !mask_u32;
+            return ((network + 1)..broadcast)
+                .map(Ipv4Addr::from)
+                .filter(|ip| *ip != interface_ip)
+                .collect();
+        }
+    }
+
+    let base = interface_ip.octets();
+    (0..=255u8)
+        .map(|host| Ipv4Addr::new(base[0], base[1], base[2], host))
+        .filter(|ip| *ip != interface_ip)
+        .collect()
 }
 
 /// Builds the stored device from the register response of a peer confirmed
