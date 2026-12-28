@@ -252,6 +252,8 @@ class SendTab extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 10),
+                const _DeepScanButton(),
+                const SizedBox(width: 4),
                 _ScanButton(
                   ips: vm.localIps,
                 ),
@@ -382,6 +384,40 @@ class _CircularPopupButton<T> extends StatelessWidget {
             child: child,
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// One-click deep HTTP scan across the real OS subnet (/24, /23, /22, /21) without clearing found devices.
+class _DeepScanButton extends StatelessWidget {
+  const _DeepScanButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final (scanningFavorites, scanningIps) = context.ref.watch(nearbyDevicesProvider.select((s) => (s.runningFavoriteScan, s.runningIps)));
+    final isScanning = scanningFavorites || scanningIps.isNotEmpty;
+
+    return Tooltip(
+      message: '保留已发现设备，强制全网段 HTTP 深度扫描（自动适配 /22、/23、/24 等大网段）',
+      child: FilledButton.tonalIcon(
+        style: FilledButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+        ),
+        onPressed: isScanning
+            ? null
+            : () async {
+                await context.global.dispatchAsync(StartDeepSubnetScan());
+              },
+        icon: isScanning
+            ? const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.radar, size: 16),
+        label: Text(isScanning ? '扫描中' : '深度全扫', style: const TextStyle(fontSize: 12)),
       ),
     );
   }

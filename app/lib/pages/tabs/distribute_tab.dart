@@ -124,9 +124,13 @@ class _DistributeTabState extends State<DistributeTab> with Refena {
     }
   }
 
+  Future<void> _deepScanDevices() async {
+    await ref.global.dispatchAsync(StartDeepSubnetScan());
+  }
+
   Future<void> _refreshDevices() async {
     ref.redux(nearbyDevicesProvider).dispatch(ClearFoundDevicesAction());
-    await ref.global.dispatchAsync(StartSmartScan());
+    await ref.global.dispatchAsync(StartDeepSubnetScan());
   }
 
   @override
@@ -144,7 +148,8 @@ class _DistributeTabState extends State<DistributeTab> with Refena {
     final readyDevices = onlineDevices.where((d) => distribute.getAssignedFiles(d.fingerprint).isNotEmpty).toList();
     final poolFiles = distribute.poolFiles;
     final selectedPoolIds = distribute.selectedPoolFileIds;
-    final scanning = (nearbyState.runningFavoriteScan || nearbyState.runningIps.isNotEmpty) && animations;
+    final isScanning = nearbyState.runningFavoriteScan || nearbyState.runningIps.isNotEmpty;
+    final scanning = isScanning && animations;
 
     return Column(
       children: [
@@ -355,7 +360,9 @@ class _DistributeTabState extends State<DistributeTab> with Refena {
                 onlineDevices: onlineDevices,
                 selectedOnlineCount: selectedOnlineDevices.length,
                 selectedPoolCount: selectedPoolIds.length,
+                isScanning: isScanning,
                 scanning: scanning,
+                onDeepScan: _deepScanDevices,
                 onRefresh: _refreshDevices,
                 onAddManual: _addDeviceManually,
               );
@@ -858,7 +865,9 @@ class _DevicesPanel extends StatelessWidget {
   final List<Device> onlineDevices;
   final int selectedOnlineCount;
   final int selectedPoolCount;
+  final bool isScanning;
   final bool scanning;
+  final Future<void> Function() onDeepScan;
   final Future<void> Function() onRefresh;
   final Future<void> Function() onAddManual;
 
@@ -867,7 +876,9 @@ class _DevicesPanel extends StatelessWidget {
     required this.onlineDevices,
     required this.selectedOnlineCount,
     required this.selectedPoolCount,
+    required this.isScanning,
     required this.scanning,
+    required this.onDeepScan,
     required this.onRefresh,
     required this.onAddManual,
   });
@@ -891,10 +902,31 @@ class _DevicesPanel extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                '${onlineDevices.length} 台在线',
-                style: theme.textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                isScanning ? '${onlineDevices.length} 台在线 · 扫描中...' : '${onlineDevices.length} 台在线',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: isScanning ? colorScheme.primary : colorScheme.onSurfaceVariant,
+                ),
               ),
               const Spacer(),
+              Tooltip(
+                message: '保留已发现设备，强制跨网段深度 HTTP 扫描（自动适配 /22、/23、/24 等大网段）',
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  ),
+                  onPressed: isScanning ? null : () async => await onDeepScan(),
+                  icon: isScanning
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.radar, size: 16),
+                  label: Text(isScanning ? '扫描中' : '深度全扫', style: const TextStyle(fontSize: 12)),
+                ),
+              ),
+              const SizedBox(width: 2),
               Tooltip(
                 message: '通过 IP 手动添加设备',
                 child: IconButton(
@@ -904,7 +936,7 @@ class _DevicesPanel extends StatelessWidget {
                 ),
               ),
               Tooltip(
-                message: '刷新扫描附近设备',
+                message: '清空离线设备并重新深度扫描',
                 child: RotatingWidget(
                   duration: const Duration(seconds: 2),
                   spinning: scanning,
